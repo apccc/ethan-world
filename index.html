@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ethan World</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<aside class="panel">
+<h1 aria-label="Ethan World"><pre aria-hidden="true">   +---------+
+  /         /|
+ +---------+ |
+ |  ETHAN  | +
+ |  WORLD  |/
+ +---------+</pre></h1>
+
+  <div class="modes" role="group" aria-label="Game mode">
+    <button id="mode-stars" type="button">Reach the stars</button>
+    <button id="mode-free" type="button">Build anything</button>
+  </div>
+
+  <section id="goal">
+    <div class="level">
+      <button id="prev" type="button" aria-label="Previous level">&lt;</button>
+      <h2 id="title"></h2>
+      <button id="next" type="button" aria-label="Next level">&gt;</button>
+    </div>
+    <p id="tally"></p>
+  </section>
+
+  <section>
+    <h2>Your boxes</h2>
+    <div id="kit"></div>
+  </section>
+
+  <section class="actions">
+    <button id="drop" type="button"><span>Drop box</span><kbd>Space</kbd></button>
+    <button id="turn" type="button"><span>Turn box</span><kbd>R</kbd></button>
+    <button id="grab" type="button"><span>Pick a box back up</span><kbd>X</kbd></button>
+    <button id="paint" type="button"><span>Change colour</span><kbd>C</kbd></button>
+    <button id="restart" type="button"><span>Start over</span><kbd>T</kbd></button>
+    <button id="mute" type="button"><span>Sound: on</span><kbd>M</kbd></button>
+  </section>
+
+  <p class="help"><b>Aim</b> with the mouse or arrow keys.<br>
+  <b>Drag</b> to orbit and tilt the camera.<br>
+  <b>Scroll</b> to zoom.</p>
+</aside>
+
+<main class="stage">
+  <canvas id="screen" aria-label="A box-shaped room drawn in ASCII, with a crane holding a box"></canvas>
+  <div class="note"><p id="note" role="status"></p><button id="onward" type="button" hidden></button></div>
+  <div class="camera" role="group" aria-label="Camera controls">
+    <div>
+      <b>Orbit</b>
+      <button id="orbit-left" type="button" aria-label="Orbit left" title="Orbit left (Q)">Left <kbd>Q</kbd></button>
+      <button id="orbit-right" type="button" aria-label="Orbit right" title="Orbit right (E)">Right <kbd>E</kbd></button>
+    </div>
+    <div>
+      <b>Tilt</b>
+      <button id="tilt-up" type="button" aria-label="Tilt up" title="Tilt up (I)">Up <kbd>I</kbd></button>
+      <button id="tilt-down" type="button" aria-label="Tilt down" title="Tilt down (K)">Down <kbd>K</kbd></button>
+    </div>
+    <div>
+      <b>Zoom</b>
+      <button id="zoom-out" type="button" aria-label="Zoom out" title="Zoom out (-)">-</button>
+      <button id="zoom-in" type="button" aria-label="Zoom in" title="Zoom in (+)">+</button>
+    </div>
+    <button id="reset-view" type="button" title="Reset camera (0)">Reset view <kbd>0</kbd></button>
+  </div>
+</main>
+
+<script src="world.js"></script>
+<script src="levels.js"></script>
+<script src="ascii.js"></script>
+<script src="sound.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
