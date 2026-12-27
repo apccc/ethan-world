@@ -22,14 +22,14 @@
   ];
 
   // How each kind is typed: a character for the top, one for each side,
-  // its usual paint and a few words for the list.
+  // its usual paint and an icon for the list.
   const LOOKS = {
-    cube: { faces: [".", "o", "8"], paint: 0, icon: "[8]", words: "1 square" },
-    post: { faces: [".", "|", "H"], paint: 1, icon: "[H]", words: "3 tall" },
-    plank: { faces: ["-", "=", "="], paint: 2, icon: "[===]", words: "3 long" },
-    beam: { faces: [":", "%", "%"], paint: 3, icon: "[%%%%%]", words: "5 long" },
-    slab: { faces: [".", "+", "#"], paint: 4, icon: "[+++]", words: "3 x 3 flat" },
-    crate: { faces: [":", "x", "X"], paint: 5, icon: "[XX]", words: "2 x 2 x 2" },
+    cube: { faces: [".", "o", "8"], paint: 0, icon: "[8]" },
+    post: { faces: [".", "|", "H"], paint: 1, icon: "[H]" },
+    plank: { faces: ["-", "=", "="], paint: 2, icon: "[===]" },
+    beam: { faces: [":", "%", "%"], paint: 3, icon: "[%%%%%]" },
+    slab: { faces: [".", "+", "#"], paint: 4, icon: "[+++]" },
+    crate: { faces: [":", "x", "X"], paint: 5, icon: "[XX]" },
   };
 
   function mix(a, b, t) {
@@ -38,9 +38,10 @@
     return "#" + p.map((v, i) => Math.round(v + (q[i] - v) * t).toString(16).padStart(2, "0")).join("");
   }
 
-  const INK = { grid: 0, wall: 1, text: 2, water: 3, shore: 4, star: 5, shine: 6, alarm: 7, ghost: 8, cable: 9 };
-  const inks = ["#b3c4b8", "#7c8d82", "#24292d", "#7fb0d6", "#3c79b0", "#b87900", "#e6a100", "#cc1f1f", "#5b7265", "#4a545a"];
-  const papers = [PAPER, BAR];
+  const INK = { grid: 0, wall: 1, text: 2, water: 3, shore: 4, star: 5, shine: 6, alarm: 7, ghost: 8, cable: 9, pick: 10 };
+  const inks = ["#889f90", "#75877c", "#24292d", "#5b99c7", "#3c79b0", "#9f5c00", "#df9000", "#b31f1f", "#00655e", "#4a545a", "#7128a2"];
+  const TINT = { star: 2, ghost: 3, alarm: 4, pick: 5 };
+  const papers = [PAPER, BAR, "#ffe495", "#a0efdc", "#ffd3ca", "#ead7ff"];
   const boxInk = inks.length; // then 4 per paint: top, side, side, edge
   const boxPaper = papers.length; // then 3 per paint: top, side, side
   for (const p of PAINTS) {
@@ -64,6 +65,7 @@
     turned: false,
     paint: null, // null = each kind's usual paint
     cell: { x: 4, z: 4 }, // the square under the crane
+    guide: null, // landing and pickup at that square
     falling: null,
     toppling: [],
     bits: [], // flying characters
@@ -73,8 +75,8 @@
     shake: 0,
   };
   const crane = { x: 2, y: 6, z: 6 }; // where the held box is drawn
-  const home = { yaw: 0.55, pitch: 0.42, zoom: 1 };
-  const view = { ...home, yawTo: home.yaw, pitchTo: home.pitch, top: H };
+  const home = { yaw: 0.55, pitch: 0.55, zoom: 1 };
+  const view = { ...home, yawTo: home.yaw, pitchTo: home.pitch, top: H, overhead: false, topZoom: 1 };
   screen.cam.target = [N / 2, H / 2, N / 2];
 
   function load() {
@@ -226,9 +228,9 @@
 
   function grab() {
     if (g.falling || g.won) return;
-    const box = g.world.topBoxAt(g.cell.x, g.cell.z);
+    const { box, blocked } = g.world.pickupAt(g.cell.x, g.cell.z);
     if (!box) return refuse("No box there to pick up.");
-    if (g.world.hasBoxOnTop(box)) return refuse("Something is resting on that box.");
+    if (blocked) return refuse("Something is resting on that box.");
     g.world.remove(box);
     g.left[box.kind]++;
     g.kind = box.kind;
@@ -262,6 +264,7 @@
   function turn() {
     g.turned = !g.turned;
     Sound.tick();
+    refresh();
   }
 
   function repaint() {
@@ -276,14 +279,20 @@
     refresh();
   }
 
-  // Push the crane one square across the screen, whichever way we are looking.
+  function setCell(x, z) {
+    if (x === g.cell.x && z === g.cell.z) return;
+    g.cell = { x, z };
+    updateGuide();
+  }
+
+  // Keep the aim independent of the footprint so X can reach the edges
+  // even when the crane holds a wide box or the kit is empty.
   function nudge(right, away) {
-    const c = Math.cos(view.yawTo), s = Math.sin(view.yawTo);
+    const yaw = view.overhead ? 0 : view.yawTo;
+    const c = Math.cos(yaw), s = Math.sin(yaw);
     const dx = right * c - away * s, dz = -right * s - away * c;
-    const box = heldBox();
-    if (Math.abs(dx) > Math.abs(dz)) box.x = clamp(box.x + Math.sign(dx), 0, N - box.w);
-    else box.z = clamp(box.z + Math.sign(dz), 0, N - box.d);
-    g.cell = { x: box.x + (box.w >> 1), z: box.z + (box.d >> 1) };
+    if (Math.abs(dx) > Math.abs(dz)) setCell(clamp(g.cell.x + Math.sign(dx), 0, N - 1), g.cell.z);
+    else setCell(g.cell.x, clamp(g.cell.z + Math.sign(dz), 0, N - 1));
   }
 
   // --------------------------------------------------------- things in motion
@@ -416,9 +425,11 @@
     const ease = (rate) => 1 - Math.exp(-rate * dt);
     crane.x += (box.x + box.w / 2 - crane.x) * ease(18);
     crane.z += (box.z + box.d / 2 - crane.z) * ease(18);
-    crane.y += (Math.max(highest + 1.4, 3) - crane.y) * ease(9);
+    // Moving the aim must not change the framing under the pointer.
+    const clearance = Math.max(4, highest + box.h + 0.8);
+    crane.y += (clearance - crane.y) * ease(9);
     // Leave room for the hook above tall builds without moving the pivot.
-    view.top += (Math.max(H, highest + 1.4 + box.h + 1) - view.top) * ease(4);
+    view.top += (Math.max(H, clearance + box.h + 1) - view.top) * ease(4);
     const follow = calm.matches ? 1 : ease(12);
     view.yaw += (view.yawTo - view.yaw) * follow;
     view.pitch += (view.pitchTo - view.pitch) * follow;
@@ -437,19 +448,21 @@
   ];
   const middle = (pts) => [0, 1, 2].map((i) => pts.reduce((s, p) => s + p[i], 0) / pts.length);
 
-  function drawBox(pts, box) {
+  function drawBox(pts, box, selected = false) {
     const look = LOOKS[box.kind];
     const centre = middle(pts);
     const base = boxInk + box.paint * 4;
     for (const face of FACES) {
       const p = face.at.map((i) => pts[i]);
       const m = middle(p);
-      const facing = [0, 1, 2].reduce((s, i) => s + (m[i] - centre[i]) * (screen.eye[i] - m[i]), 0);
+      const facing = view.overhead ? m[1] - centre[1] :
+        [0, 1, 2].reduce((s, i) => s + (m[i] - centre[i]) * (screen.eye[i] - m[i]), 0);
       if (facing <= 0) continue;
       const tone = face.axis === 1 ? 0 : face.axis === 0 ? 1 : 2;
       const c = code(look.faces[tone]);
-      screen.quad(p, 1, 1, () => c, base + tone, boxPaper + box.paint * 3 + tone);
-      for (let i = 0; i < 4; i++) screen.line(p[i], p[(i + 1) % 4], base + 3);
+      screen.quad(p, 1, 1, () => c, base + tone, selected ? TINT.pick : boxPaper + box.paint * 3 + tone);
+      for (let i = 0; i < 4; i++) screen.line(p[i], p[(i + 1) % 4], selected ? INK.pick : base + 3,
+        selected ? { ch: code("#"), paper: TINT.pick, lift: 0.65 } : undefined);
     }
   }
 
@@ -465,7 +478,7 @@
         const wet = world.isWater(x, z);
         const wave = (u, v) =>
           Math.sin((x + u) * 2.3 + slosh * 1.4) + Math.sin((z + v) * 3.1 - slosh + (x + u)) > 0.1 ? 126 : 32;
-        const p = [[x, 0, z], [x + 1, 0, z], [x + 1, 0, z + 1], [x, 0, z + 1]];
+        const p = square(x, 0, z);
         screen.quad(p, 1, 1, wet ? wave : () => 32, INK.water);
         if (wet) {
           if (x && !world.isWater(x - 1, z)) screen.line(p[0], p[3], INK.shore);
@@ -474,6 +487,17 @@
           if (z < N - 1 && !world.isWater(x, z + 1)) screen.line(p[3], p[2], INK.shore);
         }
       }
+    // A straight-down grid makes it possible to count the span of a plank.
+    if (view.overhead) {
+      for (let i = 0; i <= N; i++) {
+        const every = i === 0 || i === N ? 1 : 2;
+        screen.line([i, 0, 0], [i, 0, N], INK.grid, { ch: code("|"), every });
+        screen.line([0, 0, i], [N, 0, i], INK.grid, { ch: code("-"), every });
+      }
+      for (let z = 0; z <= N; z++)
+        for (let x = 0; x <= N; x++) screen.dot([x, 0, z], "+", INK.wall, 0.4);
+      return;
+    }
     // Mark the corners where four dry squares meet.
     for (let z = 1; z < N; z++)
       for (let x = 1; x < N; x++) {
@@ -513,14 +537,28 @@
     }
   }
 
+  function square(x, y, z) {
+    return [[x, y, z], [x + 1, y, z], [x + 1, y, z + 1], [x, y, z + 1]];
+  }
+
   function drawStar(s) {
-    // Swing around the camera's up axis so the star stays visible from above.
+    // Keep the target on the build surface as the tower grows beneath it.
+    const floor = g.world.topAt(s.x, s.z);
+    const base = [s.x + 0.5, floor, s.z + 0.5];
+    const p = square(s.x, floor + 0.04, s.z);
+    if (!view.overhead || (!floor && !g.world.isWater(s.x, s.z)))
+      screen.quad(p, 1, 1, () => code("."), INK.star, TINT.star);
+    for (let i = 0; i < 4; i++)
+      screen.line(p[i], p[(i + 1) % 4], INK.star, { lift: 0.45, paper: TINT.star });
+    if (view.overhead) return;
+
+    // Swing around the camera's up axis so the star stays visible when tilted.
     const spinBy = calm.matches ? 0 : Math.sin(g.time * 2.2 + s.x) * 0.9;
     const c = [s.x + 0.5, s.y + 0.5 + (calm.matches ? 0 : Math.sin(g.time * 2 + s.z) * 0.08), s.z + 0.5];
     const across = screen.right.map((v, i) => v * Math.cos(spinBy) - screen.fwd[i] * Math.sin(spinBy));
     const tip = (i) => {
       const a = Math.PI / 2 + (i * Math.PI) / 5;
-      const r = i % 2 ? 0.3 : 0.8;
+      const r = i % 2 ? 0.38 : 0.92;
       return c.map((v, j) => v + r * (Math.cos(a) * across[j] + Math.sin(a) * screen.up[j]));
     };
     const mid = screen.project(c);
@@ -528,14 +566,38 @@
       const a = screen.project(tip(i)), b = screen.project(tip(i + 1));
       if (mid && a && b) screen.tri(mid, a, b, [0, 0], [0, 0], [0, 0], () => 42, i % 2 ? INK.shine : INK.star);
     }
-    const floor = g.world.topAt(s.x, s.z);
-    if (s.y - floor > 0) screen.line([c[0], s.y, c[2]], [c[0], floor, c[2]], INK.star, { ch: 58, every: 2 });
+    if (s.y > floor) screen.line([c[0], s.y, c[2]], base, INK.star, { ch: code(":"), paper: TINT.star });
+    screen.text(base, "[*]", INK.star, 1.4, TINT.star);
   }
 
-  function drawCrane() {
-    if (g.falling) return drawBox(standing(g.falling.box, g.falling.y), g.falling.box);
-    if (g.won || !g.left[g.kind]) return;
-    const box = heldBox();
+  // Plan view flattens every height into one square. Keep the star above
+  // the crosshair and the surface height or pickup key below it.
+  function drawTopLabels() {
+    const { box } = g.guide.pickup;
+    const compact = screen.cam.topScale < 3.5;
+    const { x, z } = g.cell;
+    const active = !g.won && !g.falling;
+    if (!compact && g.world.boxes.length) {
+      for (let j = 0; j < N; j++) {
+        for (let i = 0; i < N; i++) {
+          const b = g.world.topBoxAt(i, j);
+          if (!b || (active && i === x && j === z)) continue;
+          const height = b.y + b.h;
+          screen.text([i + 0.5, height, j + 0.77], String(height), boxInk + b.paint * 4 + 3, H + 2, boxPaper + b.paint * 3);
+        }
+      }
+    }
+    for (const s of g.world.stars) {
+      if (s.got) continue;
+      const aimed = active && s.x === x && s.z === z;
+      const label = compact && aimed ? "*" : `*${s.y + 1}*`;
+      screen.text([s.x + (compact && aimed ? 0.18 : 0.5), s.y, s.z + (compact ? 0.5 : 0.24)], label, INK.star, H + 3, TINT.star);
+    }
+    if (box && active)
+      screen.text([x + (compact ? 0.83 : 0.5), box.y + box.h, z + (compact ? 0.5 : 0.77)], compact ? "X" : "[X]", INK.pick, H + 3, TINT.pick);
+  }
+
+  function drawCrane(box) {
     const { w, h, d } = box;
     const { x, y, z } = crane;
     drawBox(corners([x, y + h / 2, z], w, h, d), box);
@@ -545,17 +607,49 @@
       screen.line([x + (sx * w) / 2, y + h, z + (sz * d) / 2], hook, INK.cable);
     screen.line(hook, [x, y + h + 30, z], INK.cable, { ch: 124 });
     screen.text(hook, "(J)", INK.cable, 0.6);
+  }
 
-    // An outline where the box will land, in red when that will go wrong.
-    const { y: landY, splash, tooHigh } = g.world.landing(box);
-    const trouble = tooHigh ? "too high" : splash ? "will sink" : g.world.wouldHold(box) ? "" : "will tip";
+  function drawGuide() {
+    if (g.won) return;
+    if (g.falling) return drawBox(standing(g.falling.box, g.falling.y), g.falling.box);
+    const { box, preview, trouble, pickup } = g.guide;
+    const { x, z } = g.cell;
+    if (pickup.box && !view.overhead) {
+      const b = pickup.box;
+      // Put the pickup key on the visible side of the very box X would lift.
+      const face = [b.x + b.w / 2, b.y + b.h / 2, b.z + b.d / 2];
+      const side = Math.abs(screen.fwd[0]) * b.d > Math.abs(screen.fwd[2]) * b.w ? 0 : 2;
+      face[side] -= Math.sign(screen.fwd[side]) * (side === 0 ? b.w : b.d) / 2;
+      screen.text(face, "[X]", INK.pick, 0.8, TINT.pick);
+    }
+    if (!preview) {
+      if (!pickup.box) screen.text([x + 0.5, 0, z + 0.5], "[+]", INK.ghost, 1.6, TINT.ghost);
+      return;
+    }
+    if (!view.overhead) drawCrane(box);
+
+    // Stamp each square at the actual landing plane. Hatch the contacts,
+    // leaving the gaps open so water and lower boxes remain visible.
     const ink = trouble ? INK.alarm : INK.ghost;
-    const p = standing(box, landY);
-    screen.quad([p[0], p[1], p[5], p[4]], 1, 1, (u, v, cx, cy) => ((cx + cy) % 2 ? code(trouble ? "!" : ":") : 0), ink);
-    for (const [a, b] of [[0, 1], [1, 5], [5, 4], [4, 0], [2, 3], [3, 7], [7, 6], [6, 2]])
-      screen.line(p[a], p[b], ink, { every: 2 });
-    for (const [a, b] of [[0, 2], [1, 3], [4, 6], [5, 7]]) screen.line(p[a], p[b], ink);
-    if (trouble) screen.text([x, y - 0.6, z], ` ${trouble} `, INK.alarm, 30);
+    const paper = trouble ? TINT.alarm : TINT.ghost;
+    const y = preview.y + 0.08;
+    for (const [i, j] of footprint(box)) {
+      const contact = preview.supports.some(([a, b]) => a === i && b === j);
+      const p = square(i, y, j);
+      if (contact) screen.quad(p, 1, 1, (u, v, cx, cy) => (cx + cy) % 2 ? code(":") : 32, ink, paper);
+      for (let k = 0; k < 4; k++) screen.line(p[k], p[(k + 1) % 4], ink, { paper, lift: 0.55 });
+      if (i !== x || j !== z) screen.text([i + 0.5, y, j + 0.5], contact ? "+" : "o", ink, 1.6, paper);
+    }
+    const mark = trouble ? "!" : "+";
+    screen.text([x + 0.5, y, z + 0.5], view.overhead && screen.cam.topScale < 3.5 ? mark : `[${mark}]`, ink, 1.8, paper);
+    if (view.overhead) return;
+
+    const p = standing(box, preview.y);
+    for (const [a, b] of [[2, 3], [3, 7], [7, 6], [6, 2]])
+      screen.line(p[a], p[b], ink, { every: 2, paper });
+    for (const [a, b] of [[0, 2], [1, 3], [4, 6], [5, 7]])
+      screen.line(p[a], p[b], ink, { ch: code(":"), paper });
+    if (trouble) screen.text([crane.x, crane.y - 0.6, crane.z], ` ${trouble.toLowerCase()} `, ink, 30, paper);
   }
 
   function aim() {
@@ -564,6 +658,8 @@
     cam.pitch = view.pitch;
     cam.dist = screen.orbitDistance(N / Math.SQRT2, view.top, 8, 3.5) * view.zoom;
     cam.shiftY = 1.5; // leave space for the level hint
+    const room = Math.max(1, Math.min((screen.cols - 4) / screen.aspect, screen.rows - 7));
+    cam.topScale = view.overhead ? room / (N * view.topZoom) : 0;
     if (g.shake) cam.shiftY += Math.sin(g.time * 60) * g.shake * 2;
   }
 
@@ -571,11 +667,13 @@
     aim();
     screen.begin();
     drawRoom();
-    for (const b of g.world.boxes) drawBox(standing(b), b);
+    const selected = !g.falling && !g.won && g.guide.pickup.box;
+    for (const b of g.world.boxes) drawBox(standing(b), b, b === selected);
     for (const t of g.toppling) for (const p of t.parts) drawBox(partCorners(t, p), p.box);
     for (const s of g.world.stars) if (!s.got) drawStar(s);
-    drawCrane();
+    drawGuide();
     for (const b of g.bits) screen.dot(b.p, b.ch, b.ink);
+    if (view.overhead) drawTopLabels();
     screen.flush();
   }
 
@@ -584,6 +682,56 @@
   function say(words, bad = false) {
     $("note").textContent = words;
     $("note").classList.toggle("bad", bad);
+  }
+
+  function starGuide(aligned, height, trouble, hits = []) {
+    if (hits.length) return hits.length === 1 ? "Reaches the star!" : `Reaches ${hits.length} stars!`;
+    if (!aligned.length) return "Off target";
+    if (trouble) return "Aligned";
+    const above = aligned.filter((s) => s.y >= height);
+    if (!above.length) return "Above the star";
+    const short = Math.min(...above.map((s) => s.y + 1)) - height;
+    return `Aligned, ${short} short`;
+  }
+
+  // Only run the balance trial when the aim, piece or build changes.
+  // The ASCII markers and the readout use the same result.
+  function updateGuide() {
+    const pickup = g.world.pickupAt(g.cell.x, g.cell.z);
+    const box = heldBox();
+    const ready = !g.falling && !g.won;
+    const preview = ready && g.left[g.kind] ? g.world.preview(box) : null;
+    const trouble = preview?.splash ? "Will sink" : preview?.tooHigh ? "Too high" : preview?.tips ? "Will tip" : "";
+    g.guide = { box, preview, trouble, pickup };
+
+    let landing = g.won ? "All stars reached!" : g.falling ? "Dropping..." : `No ${box.kind}s left`;
+    let alignment = "";
+    if (preview) {
+      const area = box.w * box.d;
+      const height = preview.y + box.h;
+      const count = `${preview.supports.length}/${area}`;
+      const support = area > 1 ? ` on ${count} squares` : "";
+      landing = trouble ? `[!] ${trouble}` : `[+] Supported${support} · Height ${height}`;
+      if (trouble && area > 1 && !preview.tooHigh) landing += ` · ${count} supported`;
+      if (g.mode === "stars") alignment = `[*] ${starGuide(preview.aligned, height, trouble, preview.hits)}`;
+    } else if (ready && pickup.box) {
+      // An empty kit is often when players most need to diagnose a miss.
+      const b = pickup.box;
+      alignment = `[*] ${starGuide(g.world.starsInFootprint(b), b.y + b.h)}`;
+    }
+
+    let action = "Aim to pick up the top box";
+    if (pickup.box) {
+      const b = pickup.box;
+      const name = KINDS[b.kind].name;
+      action = pickup.blocked ? `${name} blocked. Remove top boxes first.` : `Pick up ${name} at height ${b.y + b.h}`;
+    }
+    $("landing").classList.toggle("bad", !!trouble);
+    $("pickup").classList.toggle("target", ready && !!pickup.box);
+    // Avoid repeating identical live announcements as the pointer crosses the floor.
+    for (const [id, value] of [["landing", landing], ["alignment", alignment], ["pickup", ready ? `[X] ${action}` : ""]]) {
+      if ($(id).textContent !== value) $(id).textContent = value;
+    }
   }
 
   function refresh() {
@@ -604,6 +752,8 @@
     $("onward").hidden = !g.won;
     $("onward").textContent = g.level + 1 < LEVELS.length ? "Next level" : "Build anything";
     $("mute").firstChild.textContent = `Sound: ${Sound.on ? "on" : "off"}`;
+    const long = KINDS[g.kind].w !== KINDS[g.kind].d;
+    $("orientation").textContent = long ? (g.turned ? "Top view ^v" : "Top view <->") : "";
 
     const kit = $("kit");
     if (kit.dataset.kinds !== g.kinds.join()) {
@@ -612,8 +762,8 @@
         ...g.kinds.map((kind, i) => {
           const b = document.createElement("button");
           b.type = "button";
-          b.title = LOOKS[kind].words;
-          for (const [cls, words] of [["key", i + 1], ["icon", LOOKS[kind].icon], ["name", KINDS[kind].name], ["left", ""]]) {
+          for (const [cls, words] of [["key", i + 1], ["icon", LOOKS[kind].icon], ["name", KINDS[kind].name],
+            ["base", ""], ["height", KINDS[kind].h], ["left", ""]]) {
             const s = document.createElement("span");
             s.className = cls;
             s.textContent = words;
@@ -627,25 +777,39 @@
     g.kinds.forEach((kind, i) => {
       const b = kit.children[i];
       const n = g.left[kind];
+      const { w, d, h } = makeBox(kind, 0, 0, g.turned);
+      b.title = `${w} wide, ${d} deep, ${h} tall`;
       b.setAttribute("aria-pressed", kind === g.kind);
+      b.setAttribute("aria-label", `${i + 1}. ${KINDS[kind].name}, ${b.title}, ${n === Infinity ? "unlimited" : n + " left"}`);
       b.classList.toggle("none", !n);
-      b.querySelector(".left").textContent = n === Infinity ? "" : `x${n}`;
+      b.querySelector(".base").textContent = `${w}x${d}`;
+      b.querySelector(".left").textContent = n === Infinity ? "∞" : `x${n}`;
       b.querySelector(".icon").style.color = PAINTS[g.paint ?? LOOKS[kind].paint].css;
     });
+    updateGuide();
   }
 
   // --------------------------------------------------------------- controls
 
+  function topView(on) {
+    view.overhead = on;
+    $("top-view").setAttribute("aria-pressed", on);
+  }
+
   function orbit(yaw, pitch) {
+    if (view.overhead) topView(false);
     view.yawTo += yaw;
     view.pitchTo = clamp(view.pitchTo + pitch, 0.12, 1.35);
   }
 
   function zoom(amount) {
-    view.zoom = clamp(view.zoom * Math.exp(amount), 0.5, 1.6);
+    const key = view.overhead ? "topZoom" : "zoom";
+    view[key] = clamp(view[key] * Math.exp(amount), 0.5, 1.6);
   }
 
   function resetView() {
+    topView(false);
+    view.topZoom = 1;
     // Discard whole turns so the camera takes the short way home.
     const circle = Math.PI * 2;
     view.yaw -= Math.round((view.yaw - home.yaw) / circle) * circle;
@@ -666,7 +830,7 @@
     i: (repeat) => orbit(0, repeat ? 0.03 : Math.PI / 12),
     k: (repeat) => orbit(0, repeat ? -0.03 : -Math.PI / 12),
     "-": () => zoom(0.12), "+": () => zoom(-0.12), "=": () => zoom(-0.12),
-    "0": resetView,
+    "0": resetView, v: () => topView(!view.overhead),
     r: turn, x: grab, c: repaint, t: restart, m: mute,
   };
   const HOLDABLE = /^(arrow|[wasdqeik+=-]$)/;
@@ -691,7 +855,7 @@
     paint: repaint,
     "orbit-left": KEYS.q, "orbit-right": KEYS.e,
     "tilt-up": KEYS.i, "tilt-down": KEYS.k,
-    "zoom-out": KEYS["-"], "zoom-in": KEYS["+"], "reset-view": resetView,
+    "zoom-out": KEYS["-"], "zoom-in": KEYS["+"], "reset-view": resetView, "top-view": KEYS.v,
   };
   for (const [id, act] of Object.entries(buttons)) $(id).addEventListener("click", () => act());
   // After a mouse click, hand the keyboard back to the game.
@@ -704,9 +868,13 @@
     const r = canvas.getBoundingClientRect();
     const cx = ((ev.clientX - r.left) / r.width) * (canvas.width / screen.cw);
     const cy = ((ev.clientY - r.top) / r.height) * (canvas.height / screen.ch);
-    const d = screen.ray(cx, cy);
+    const { origin, direction } = screen.pickRay(cx, cy);
+    if (screen.cam.topScale) {
+      const x = Math.floor(origin[0]), z = Math.floor(origin[2]);
+      return x >= 0 && z >= 0 && x < N && z < N ? { x, z } : null;
+    }
     for (let t = 1; t < 200; t += 0.05) {
-      const [x, y, z] = d.map((v, i) => Math.floor(screen.eye[i] + v * t));
+      const [x, y, z] = direction.map((v, i) => Math.floor(origin[i] + v * t));
       const inside = x >= 0 && z >= 0 && x < N && z < N;
       if (inside && y >= 0 && g.world.at(x, y, z)) return { x, z };
       if (y < 0) return inside ? { x, z } : null;
@@ -716,7 +884,7 @@
 
   function point(ev) {
     const cell = cellUnder(ev);
-    if (cell) g.cell = cell;
+    if (cell) setCell(cell.x, cell.z);
     return !!cell;
   }
 

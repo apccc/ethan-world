@@ -7,7 +7,7 @@
   const LEVELS = [
     {
       name: "First star",
-      hint: "Stack boxes until one touches the star.",
+      hint: "Stack boxes to touch the star. Try Top view [V] to line up.",
       stars: [[4, 2, 4]],
       kit: { cube: 3 },
       solution: [["cube", 4, 4], ["cube", 4, 4], ["cube", 4, 4]],

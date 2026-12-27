@@ -49,17 +49,93 @@ for (const [width, height] of [[1024, 600], [360, 640]]) {
 function drop(world, kind, x, z, turned) {
   const box = makeBox(kind, x, z, turned);
   assert.ok(x >= 0 && z >= 0 && x + box.w <= N && z + box.d <= N, `${kind} is off the floor`);
-  const { y, splash, tooHigh } = world.landing(box);
+  const { y, splash, tooHigh, tips, hits } = world.preview(box);
   assert.ok(!tooHigh, `${kind} hits the ceiling`);
   if (splash) return "splash";
   box.y = y;
-  const predicted = world.wouldHold(box);
   world.add(box);
   const fallen = world.settle();
-  assert.strictEqual(predicted, fallen.length === 0, "the landing preview must match what happens");
-  world.collectStars();
+  assert.strictEqual(tips, fallen.length > 0, "the landing preview must match what happens");
+  assert.deepStrictEqual(hits, world.collectStars(), "the preview must predict which stars are collected");
   return fallen.flatMap((g) => g.boxes.map((b) => b.kind)).sort();
 }
+
+test("a tower one square behind First star is off target even at the right height", () => {
+  const w = new World(LEVELS[0]);
+  for (let i = 0; i < 3; i++) {
+    assert.deepStrictEqual(w.preview(makeBox("cube", 4, 3)).aligned, []);
+    drop(w, "cube", 4, 3);
+  }
+  assert.strictEqual(w.height(), 3);
+  assert.ok(!w.allStars());
+  assert.deepStrictEqual(w.starsInFootprint(w.pickupAt(4, 3).box), []);
+  for (let i = 0; i < 3; i++) {
+    const { box, blocked } = w.pickupAt(4, 3);
+    assert.ok(box && !blocked);
+    w.remove(box);
+    const next = w.preview(makeBox("cube", 4, 4));
+    assert.deepStrictEqual(next.aligned, w.stars);
+    assert.strictEqual(next.hits.length, i === 2 ? 1 : 0);
+    drop(w, "cube", 4, 4);
+  }
+  assert.ok(w.allStars());
+});
+
+test("a river crossing shows which squares hold up the plank at landing height", () => {
+  const w = new World(LEVELS[2]);
+  const water = w.preview(makeBox("cube", 4, 4));
+  assert.ok(water.splash && !water.tips);
+  assert.deepStrictEqual(water.supports, []);
+  assert.deepStrictEqual(water.hits, []);
+
+  const plank = makeBox("plank", 3, 4);
+  assert.deepStrictEqual(w.preview(plank).supports, [[3, 4], [5, 4]]);
+  drop(w, "cube", 3, 4);
+  drop(w, "cube", 3, 4);
+  const leaning = w.preview(plank);
+  assert.deepStrictEqual(leaning.supports, [[3, 4]]);
+  assert.ok(leaning.tips);
+  assert.deepStrictEqual(leaning.aligned, w.stars);
+  assert.deepStrictEqual(leaning.hits, []);
+
+  drop(w, "cube", 5, 4);
+  drop(w, "cube", 5, 4);
+  const before = structuredClone({ ...w });
+  assert.deepStrictEqual(w.preview(plank), {
+    y: 2, splash: false, tooHigh: false, tips: false,
+    supports: [[3, 4], [5, 4]], aligned: w.stars, hits: w.stars,
+  });
+  assert.deepStrictEqual({ ...w }, before);
+  assert.strictEqual(plank.y, 0);
+});
+
+test("turning a piece changes star alignment, and only reachable uncollected stars count", () => {
+  const w = new World({ stars: [[4, 0, 3], [4, 0, 5], [5, 0, 4], [4, 1, 4]] });
+  const [back, front, side, high] = w.stars;
+  const across = makeBox("plank", 3, 4);
+  assert.deepStrictEqual(w.preview(across).hits, [side]);
+  const turned = w.preview(makeBox("plank", 4, 3, true));
+  assert.deepStrictEqual(turned.aligned, [back, front, high]);
+  assert.deepStrictEqual(turned.hits, [back, front]);
+  drop(w, "plank", 3, 4);
+  w.remove(w.topBoxAt(3, 4));
+  assert.deepStrictEqual(w.preview(across).aligned, [high]);
+  assert.deepStrictEqual(w.preview(across).hits, []);
+});
+
+test("pickup targets the top box and detects weight on its other end", () => {
+  const w = new World();
+  drop(w, "plank", 3, 4);
+  drop(w, "cube", 5, 4);
+  const [plank, cube] = w.boxes;
+  const before = structuredClone({ ...w });
+  assert.deepStrictEqual(w.pickupAt(2, 4), { box: null, blocked: false });
+  assert.deepStrictEqual(w.pickupAt(3, 4), { box: plank, blocked: true });
+  assert.deepStrictEqual(w.pickupAt(5, 4), { box: cube, blocked: false });
+  assert.deepStrictEqual({ ...w }, before);
+  w.remove(w.pickupAt(5, 4).box);
+  assert.deepStrictEqual(w.pickupAt(3, 4), { box: plank, blocked: false });
+});
 
 test("boxes land on whatever is highest under them", () => {
   const w = new World();
@@ -114,9 +190,12 @@ test("water swallows boxes and does not hold them up", () => {
 });
 
 test("nothing can be built through the ceiling", () => {
-  const w = new World();
+  const w = new World({ stars: [[0, H - 1, 0]] });
   for (let i = 0; i < 3; i++) drop(w, "post", 0, 0);
-  assert.ok(w.landing(makeBox("post", 0, 0)).tooHigh);
+  const post = w.preview(makeBox("post", 0, 0));
+  assert.ok(post.tooHigh && !post.tips);
+  assert.deepStrictEqual(post.hits, []);
+  assert.deepStrictEqual(w.preview(makeBox("cube", 0, 0)).hits, w.stars);
   assert.strictEqual(w.height(), 9);
 });
 
@@ -133,4 +212,39 @@ LEVELS.forEach((level, i) => {
     }
     assert.ok(w.allStars(), "stars are left over");
   });
+});
+
+test("overhead picking stays on one square from floor to ceiling and back to orbit", () => {
+  const screen = new Ascii({ getContext: () => null });
+  screen.makeAtlas = () => {};
+  screen.resize(706, 611, 1);
+  const { cam } = screen;
+  cam.target = [N / 2, H / 2, N / 2];
+  cam.shiftY = 1.5;
+  screen.place();
+  const point = [2.5, 0, 6.5];
+  const before = screen.project(point);
+  const ray = screen.pickRay(before.x, before.y);
+  assert.deepStrictEqual(ray.origin, screen.eye);
+  assert.deepStrictEqual(ray.direction, screen.ray(before.x, before.y));
+
+  cam.topScale = 4.5;
+  screen.place();
+  for (let x = 0; x < N; x++) for (let z = 0; z < N; z++) {
+    const cx = screen.cols / 2 + (x + 0.5 - N / 2) * cam.topScale * screen.aspect;
+    const cy = screen.rows / 2 + cam.shiftY + (z + 0.5 - N / 2) * cam.topScale;
+    const { origin, direction } = screen.pickRay(cx, cy);
+    assert.deepStrictEqual(direction, [0, -1, 0]);
+    assert.strictEqual(Math.floor(origin[0]), x);
+    assert.strictEqual(Math.floor(origin[2]), z);
+    for (let y = 0; y <= H; y++) {
+      const p = screen.project([x + 0.5, y, z + 0.5]);
+      assert.ok(Math.hypot(p.x - cx, p.y - cy) < 1e-8);
+      assert.strictEqual(p.w, 1 / (origin[1] - y));
+    }
+  }
+  cam.topScale = 0;
+  screen.place();
+  assert.deepStrictEqual(screen.project(point), before);
+  assert.deepStrictEqual(screen.pickRay(before.x, before.y), ray);
 });

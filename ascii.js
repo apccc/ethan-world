@@ -18,7 +18,8 @@
       this.inks = inks;
       this.papers = papers;
       this.paperFor = paperFor; // (row) -> paper index for an empty cell
-      this.cam = { yaw: 0.6, pitch: 0.45, dist: 24, target: [0, 0, 0], shiftY: 0 };
+      // topScale is rows per square in the overhead view, or 0 for perspective.
+      this.cam = { yaw: 0.6, pitch: 0.45, dist: 24, target: [0, 0, 0], shiftY: 0, topScale: 0 };
       this.cols = this.rows = 0;
     }
 
@@ -95,13 +96,20 @@
     // Work out where the camera stands and which way it faces.
     place() {
       const { yaw, pitch, dist, target } = this.cam;
+      this.midX = this.cols / 2;
+      this.midY = this.rows / 2 + this.cam.shiftY;
+      if (this.cam.topScale) {
+        this.eye = [target[0], target[1] + dist, target[2]];
+        this.fwd = [0, -1, 0];
+        this.right = [1, 0, 0];
+        this.up = [0, 0, -1];
+        return;
+      }
       const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
       this.eye = [target[0] + dist * sy * cp, target[1] + dist * sp, target[2] + dist * cy * cp];
       this.fwd = [-sy * cp, -sp, -cy * cp];
       this.right = [cy, 0, -sy];
       this.up = [-sy * sp, cp, -cy * sp];
-      this.midX = this.cols / 2;
-      this.midY = this.rows / 2 + this.cam.shiftY;
     }
 
     // World point -> { x, y } in cells, w = 1 / distance. null when behind us.
@@ -112,14 +120,27 @@
       const w = 1 / z;
       const x = dx * this.right[0] + dz * this.right[2];
       const y = dx * this.up[0] + dy * this.up[1] + dz * this.up[2];
-      return { x: this.midX + this.focal * this.aspect * x * w, y: this.midY - this.focal * y * w, w };
+      const scale = this.cam.topScale || this.focal * w;
+      return { x: this.midX + scale * this.aspect * x, y: this.midY - scale * y, w };
     }
 
     // Direction of the ray through a cell, for picking with the mouse.
     ray(cx, cy) {
+      if (this.cam.topScale) return this.fwd;
       const a = (cx - this.midX) / (this.focal * this.aspect);
       const b = (this.midY - cy) / this.focal;
       return [0, 1, 2].map((i) => this.fwd[i] + this.right[i] * a + this.up[i] * b);
+    }
+
+    // Overhead rays start directly above each square and stay parallel.
+    pickRay(cx, cy) {
+      const scale = this.cam.topScale;
+      const origin = scale ? [
+        this.eye[0] + (cx - this.midX) / (scale * this.aspect),
+        this.eye[1],
+        this.eye[2] + (cy - this.midY) / scale,
+      ] : this.eye;
+      return { origin, direction: this.ray(cx, cy) };
     }
 
     put(x, y, w, ch, ink, paper) {
@@ -201,12 +222,12 @@
     }
 
     // Words pinned to a point in the world.
-    text(p, str, ink, lift = 0.3) {
+    text(p, str, ink, lift = 0.3, paper) {
       const a = this.project(p);
       if (!a) return;
       const x = Math.round(a.x - str.length / 2);
       for (let i = 0; i < str.length; i++)
-        this.put(x + i, Math.floor(a.y), closer(a.w, lift), code(str[i]), ink);
+        this.put(x + i, Math.floor(a.y), closer(a.w, lift), code(str[i]), ink, paper);
     }
 
     flush() {
