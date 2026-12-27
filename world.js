@@ -49,6 +49,12 @@
       return top ? this.at(x, top - 1, z) : null;
     }
 
+    // Aim at one square, but check the whole box for anything resting on it.
+    pickupAt(x, z) {
+      const box = this.topBoxAt(x, z);
+      return { box, blocked: !!box && this.hasBoxOnTop(box) };
+    }
+
     height() {
       return this.boxes.reduce((m, b) => Math.max(m, b.y + b.h), 0);
     }
@@ -82,15 +88,31 @@
       return footprint(box).some(([x, z]) => this.at(x, box.y + box.h, z));
     }
 
-    // Would everything still balance with this box added?
-    wouldHold(box) {
-      const { y, splash, tooHigh } = this.landing(box);
+    starsInFootprint(box) {
+      return this.stars.filter((s) => !s.got && s.x >= box.x && s.x < box.x + box.w &&
+        s.z >= box.z && s.z < box.z + box.d);
+    }
+
+    // Distinguish a star in the drop path from one the box will actually reach.
+    preview(box) {
+      const landing = this.landing(box);
+      const { y, splash, tooHigh } = landing;
+      const cells = footprint(box);
+      const supports = cells.filter(([x, z]) => y ? this.at(x, y - 1, z) : !this.isWater(x, z));
+      const aligned = this.starsInFootprint(box);
+      const tips = !splash && !tooHigh && !this.wouldHold(box, landing);
+      const hits = splash || tooHigh || tips ? [] : aligned.filter((s) => y <= s.y && s.y < y + box.h);
+      return { ...landing, tips, supports, aligned, hits };
+    }
+
+    // Try the real balance check on a copy so aiming never changes the build.
+    wouldHold(box, { y, splash, tooHigh } = this.landing(box)) {
       if (splash || tooHigh) return false;
-      const trial = { ...box, y };
-      this.add(trial);
-      const ok = !this.findToppling();
-      this.remove(trial);
-      return ok;
+      const trial = Object.create(this);
+      trial.boxes = this.boxes.slice();
+      trial.grid = new Map(this.grid);
+      trial.add({ ...box, y });
+      return !trial.findToppling();
     }
 
     // Knock down whatever does not balance, until everything left does.

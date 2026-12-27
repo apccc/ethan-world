@@ -6,6 +6,9 @@
   --ink: #24292d;
   --soft: #56635b;
   --red: #b92b22;
+  --drop: #00655e;
+  --star: #915600;
+  --pick: #71339b;
   color-scheme: light;
 }
 
@@ -74,7 +77,17 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 
 #kit, .actions { margin-left: -8px; margin-right: -8px; }
 #kit button, .actions button { width: 100%; }
-#kit button { display: grid; grid-template-columns: 2ch 10ch 1fr auto; column-gap: 1ch; }
+.kit-head, #kit button {
+  display: grid;
+  grid-template-columns: 1ch 7ch 1fr 4ch 4ch 3ch;
+  column-gap: 0.7ch;
+  align-items: center;
+}
+.kit-head { margin-bottom: 3px; color: var(--soft); }
+.kit-head h2 { grid-column: span 3; color: var(--ink); }
+.kit-head span, #kit .base, #kit .height { text-align: center; }
+.kit-head span:last-child, #kit .left { text-align: right; }
+.kit-head span { font-size: 12px; }
 #kit .icon { font-weight: 700; white-space: pre; }
 #kit .left { font-variant-numeric: tabular-nums; }
 #kit button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
@@ -82,6 +95,7 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 #kit button.none:not([aria-pressed="true"]) { color: #8b978f; }
 
 .actions button { justify-content: space-between; }
+#orientation { font-weight: 700; color: var(--drop); }
 kbd { font: inherit; color: var(--soft); }
 kbd::before { content: "["; }
 kbd::after { content: "]"; }
@@ -96,12 +110,32 @@ kbd::after { content: "]"; }
   height: 100%;
   overflow: hidden;
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto auto;
   grid-template-columns: minmax(0, 1fr);
   container-type: inline-size;
 }
 #screen { display: block; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
 #screen.looking { cursor: grabbing; }
+
+#guide {
+  padding: 5px;
+  text-align: center;
+  font-size: 13px;
+  border-top: 1px dashed var(--rule);
+}
+.placement {
+  display: flex;
+  justify-content: center;
+  gap: 2ch;
+  font-weight: 700;
+}
+#landing { color: var(--drop); }
+#landing.bad { color: var(--red); }
+#alignment { color: var(--star); }
+#pickup { color: var(--soft); }
+#pickup.target { color: var(--pick); font-weight: 700; }
+#pickup:empty::before { content: "\00a0"; }
+#alignment:empty { display: none; }
 
 .camera, .camera > div {
   display: flex;
@@ -123,17 +157,32 @@ kbd::after { content: "]"; }
   border: 1px solid var(--rule);
 }
 #zoom-in, #zoom-out { font-size: 18px; }
+#top-view { color: var(--drop); font-weight: 700; border-color: currentColor; }
+#top-view[aria-pressed="true"] { color: var(--paper); background: var(--drop); }
+#top-view[aria-pressed="true"] kbd { color: inherit; }
 
-@container (max-width: 800px) {
+@container (max-width: 950px) {
   .camera kbd { display: none; }
   .camera { gap: 1ch; }
 }
-@container (max-width: 550px) {
+@container (min-width: 700px) {
+  #top-view kbd { display: inline; }
+}
+@container (max-width: 670px) {
   .camera { gap: 0; justify-content: space-evenly; font-size: 13px; }
   .camera > div { display: grid; grid-template-columns: auto auto; }
   .camera b { grid-column: span 2; text-align: center; margin: 0; }
   .camera button { padding: 2px 4px; }
-  #reset-view { width: 7ch; text-align: center; }
+  #reset-view, #top-view { width: 7ch; text-align: center; }
+  #guide { font-size: 12px; }
+  .placement { gap: 1ch; }
+}
+@container (max-width: 470px) {
+  .placement { flex-direction: column; gap: 0; }
+  #guide { min-height: 65px; }
+  .camera { font-size: 12px; }
+  .camera button { min-width: 30px; padding: 2px; }
+  .camera > div { column-gap: 2px; }
 }
 
 .note {
@@ -154,6 +203,13 @@ kbd::after { content: "]"; }
 #note.bad { color: var(--red); }
 #onward { min-height: 36px; padding: 4px 16px; background: var(--ink); color: var(--paper); font-weight: 700; pointer-events: auto; }
 #onward:hover:not(:disabled), #onward:active:not(:disabled) { background: #43505a; }
+
+@media (min-width: 761px) and (max-height: 790px) {
+  .panel { padding-top: 10px; padding-bottom: 10px; }
+  h1 { font-size: 12px; margin-bottom: 6px; }
+  section, .help { margin-top: 9px; }
+  .panel button { min-height: 27px; }
+}
 
 @media (max-width: 760px) {
   body { flex-direction: column-reverse; }
